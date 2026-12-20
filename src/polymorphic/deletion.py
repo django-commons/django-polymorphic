@@ -78,7 +78,15 @@ class PolymorphicGuard:
         """
         if isinstance(sub_objs, PolymorphicQuerySet) and not sub_objs.polymorphic_disabled:
             sub_objs = sub_objs.non_polymorphic()
-        self.action(collector, field, sub_objs, using)
+        # Django skips the action when there are no objects, and checks that
+        # before calling us unless we are lazy (see lazy_sub_objs below), so do
+        # the check here on the non-polymorphic queryset.
+        if getattr(self.action, "lazy_sub_objs", False) or sub_objs:
+            self.action(collector, field, sub_objs, using)
+
+    # Tell Django's Collector not to evaluate the (polymorphic) queryset before
+    # calling us: that would fetch the real instance of every object.
+    lazy_sub_objs = True
 
     @cached_property
     def migration_key(self) -> Any:
