@@ -2,14 +2,15 @@
 Tests for PolymorphicGuard serialization of on_delete functions.
 
 This test module ensures that all Django on_delete handlers (CASCADE, PROTECT,
-SET_NULL, SET_DEFAULT, SET(...), DO_NOTHING, and RESTRICT) are properly wrapped
-with PolymorphicGuard and serialize correctly in migrations.
+SET_NULL, SET_DEFAULT, SET(...), DO_NOTHING, and RESTRICT) serialize correctly
+in migrations. Only actions invoked by the collector need a guard.
 """
 
 from django.core.management import call_command
 from pathlib import Path
 from django.test import TestCase, TransactionTestCase
-from django.db import models
+from django.test.utils import CaptureQueriesContext
+from django.db import connection, models
 from django.db.migrations.serializer import serializer_factory
 from django.db.models import ProtectedError, RestrictedError
 from ..utils import GeneratedMigrationsPerClassMixin
@@ -97,7 +98,6 @@ class OnDeleteSerializationTest(GeneratedMigrationsPerClassMixin, TransactionTes
             ModelWithSetNull,
             ModelWithSetDefault,
             ModelWithSet,
-            ModelWithDoNothing,
             ModelWithRestrict,
         )
 
@@ -108,7 +108,6 @@ class OnDeleteSerializationTest(GeneratedMigrationsPerClassMixin, TransactionTes
             ModelWithSetNull,
             ModelWithSetDefault,
             ModelWithSet,
-            ModelWithDoNothing,
             ModelWithRestrict,
         ]
 
@@ -215,12 +214,13 @@ class OnDeleteSerializationTest(GeneratedMigrationsPerClassMixin, TransactionTes
         self.assertNotIn("PolymorphicGuard", serialized)
 
     def test_do_nothing_serialization(self):
-        """Test that DO_NOTHING serializes correctly through PolymorphicGuard"""
+        """DO_NOTHING keeps its identity for the collector and migration writer."""
         from .models import ModelWithDoNothing
 
         field = ModelWithDoNothing._meta.get_field("related")
         on_delete = field.remote_field.on_delete
 
+        self.assertIs(on_delete, models.DO_NOTHING)
         serialized, imports = serializer_factory(on_delete).serialize()
 
         self.assertIn("DO_NOTHING", serialized)
@@ -342,7 +342,10 @@ class OnDeleteSerializationTest(GeneratedMigrationsPerClassMixin, TransactionTes
 
                 # Verify the field is properly configured
                 self.assertIsNotNone(field)
-                self.assertIsInstance(field.remote_field.on_delete, PolymorphicGuard)
+                if type_name == "DO_NOTHING":
+                    self.assertIs(field.remote_field.on_delete, models.DO_NOTHING)
+                else:
+                    self.assertIsInstance(field.remote_field.on_delete, PolymorphicGuard)
 
     def test_guard_equality_with_same_guard(self):
         """Test that PolymorphicGuard equals another PolymorphicGuard with the same action"""
@@ -516,26 +519,16 @@ class OnDeleteBehaviorTest(GeneratedMigrationsPerClassMixin, TransactionTestCase
         self.assertIsNone(set_obj.related)
 
     def test_do_nothing_behavior(self):
-        """Test that DO_NOTHING doesn't prevent deletion or update related objects"""
+        """Deleting an unreferenced parent must not read the DO_NOTHING table."""
         from .models import RelatedModel, ModelWithDoNothing
 
-        # Create a related model and a polymorphic model that references it
         related = RelatedModel.objects.create(name="test")
-        do_nothing_obj = ModelWithDoNothing.objects.create(related=related)
+        with CaptureQueriesContext(connection) as queries:
+            deleted, _ = related.delete()
 
-        # Verify the object is wrapped with PolymorphicGuard
-        field = ModelWithDoNothing._meta.get_field("related")
-        self.assertIsInstance(field.remote_field.on_delete, PolymorphicGuard)
-
-        # Verify the underlying action is DO_NOTHING
-        self.assertEqual(field.remote_field.on_delete.action, models.DO_NOTHING)
-
-        # DO_NOTHING doesn't cascade delete or set null - it simply does nothing
-        # In practice, this means the deletion succeeds but leaves an orphaned reference
-        # However, database constraints may prevent this in production
-        # Here we just verify that the wrapper is correct and the object exists
-        self.assertTrue(ModelWithDoNothing.objects.filter(id=do_nothing_obj.id).exists())
-        self.assertEqual(do_nothing_obj.related, related)
+        self.assertEqual(deleted, 1)
+        table = connection.ops.quote_name(ModelWithDoNothing._meta.db_table)
+        self.assertFalse(any(table in query["sql"] for query in queries))
 
     def test_restrict_prevents_deletion_when_objects_exist(self):
         """Test that RESTRICT prevents deletion when related objects exist"""
