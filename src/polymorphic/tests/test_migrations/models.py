@@ -35,7 +35,6 @@ class GrandChildPolyModel(ChildPolyModel):
 
 
 # Models with ForeignKey using different on_delete behaviors
-# These should all be wrapped with PolymorphicGuard automatically
 
 
 class ModelWithCascade(PolymorphicModel):

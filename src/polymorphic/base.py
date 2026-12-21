@@ -119,6 +119,8 @@ class PolymorphicModelBase(ModelBase):
             if isinstance(fk, (models.ForeignKey, models.OneToOneField)) and not isinstance(
                 fk.remote_field.on_delete, PolymorphicGuard
             ):
+                if fk.remote_field.on_delete is models.DO_NOTHING:
+                    continue
                 fk.remote_field.on_delete = PolymorphicGuard(fk.remote_field.on_delete)  # type: ignore[arg-type]
 
         # replace the parent/child descriptors
