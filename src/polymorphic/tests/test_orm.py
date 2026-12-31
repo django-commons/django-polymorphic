@@ -1409,6 +1409,25 @@ class PolymorphicTests(TransactionTestCase):
                 f"{connection.vendor} should support ignore_conflicts"
             )
 
+    def test_bulk_create_update_conflicts(self):
+        existing = ArtProject.objects.create(topic="Sculpture with Tim", artist="T. Turner")
+        try:
+            ArtProject.objects.bulk_create(
+                [ArtProject(pk=existing.pk, topic="Sculpture with Tim", artist="A. Artist")],
+                update_conflicts=True,
+                update_fields=["artist"],
+                unique_fields=["pk"],
+            )
+        except NotSupportedError:
+            from django.db import connection
+
+            assert connection.vendor == "oracle", (
+                f"{connection.vendor} should support update_conflicts"
+            )
+            return
+        assert ArtProject.objects.count() == 1
+        assert ArtProject.objects.get(pk=existing.pk).artist == "A. Artist"
+
     def test_bulk_create_no_ignore_conflicts(self):
         with pytest.raises(IntegrityError):
             ArtProject.objects.bulk_create(

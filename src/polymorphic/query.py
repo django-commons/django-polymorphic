@@ -205,7 +205,14 @@ class PolymorphicQuerySet(QuerySet[_All], Generic[_All, _Base]):
         objs = list(objs)
         for obj in objs:
             obj.pre_save_polymorphic()
-        return super().bulk_create(objs, batch_size, ignore_conflicts=ignore_conflicts)
+        return super().bulk_create(
+            objs,
+            batch_size,
+            ignore_conflicts=ignore_conflicts,
+            update_conflicts=update_conflicts,
+            update_fields=update_fields,
+            unique_fields=unique_fields,
+        )
 
     def non_polymorphic(self) -> PolymorphicQuerySet[_Base, _Base]:
         """switch off polymorphic behaviour for this query.
