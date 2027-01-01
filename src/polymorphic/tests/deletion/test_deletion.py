@@ -411,6 +411,28 @@ class TestDeletion(TestCase):
         # for q in ctx.captured_queries:
         #     print(q["sql"])
 
+    def test_cascade_does_not_fetch_real_instances(self):
+        """
+        Collecting the children of deleted polymorphic objects must not turn
+        them into their real instances first: that loads the deferred
+        polymorphic_ctype of every child with its own query. Each deleted row
+        should cost what it costs with plain multi-table inheritance.
+        """
+        from polymorphic.tests.models import Model2A, Model2C, PlainA, PlainC
+
+        def growth(base, leaf):
+            counts = []
+            # The first deletion also looks up content types: leave it out.
+            for n in (1, 2, 10):
+                for _ in range(n):
+                    leaf.objects.create(field1="1", field2="2", field3="3")
+                with CaptureQueriesContext(connection) as ctx:
+                    base.objects.all().delete()
+                counts.append(len(ctx))
+            return counts[2] - counts[1]
+
+        assert growth(Model2A, Model2C) == growth(PlainA, PlainC)
+
     def test_polymorphic_deletion_scenario1(self):
         """
         Test the first polymorphic deletion scenario:
